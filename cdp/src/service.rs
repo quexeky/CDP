@@ -2,8 +2,15 @@
 //!
 //! The service owns everything that must be consistent across packets: framing,
 //! the setup handshake, command acceptance, and duplicate suppression. It never
-//! touches a transport directly, never blocks, and never reads a clock. A caller
-//! drives it in four steps:
+//! touches a transport directly, never blocks, and never reads a clock.
+//!
+//! It is deliberately **not** `async`. Every step here is bounded work over
+//! in-memory state with no suspension point, and making it async would force an
+//! executor on the tests and on the core. Asynchronous work lives at the
+//! transport boundary: the Embassy driver's `step` and the host runner await I/O
+//! and delegate to these synchronous methods.
+//!
+//! A caller drives it in four steps:
 //!
 //! 1. [`Service::start`] once, to announce the local session.
 //! 2. [`Service::feed`] with whatever bytes the transport delivered.
