@@ -4,6 +4,7 @@ members = [
     "cdp-core",
     "cdp",
     "cdp-derive",
+    "cdp-host",
     "examples/motor-schema",
     "examples/motor-host",
 ]
@@ -20,5 +21,4 @@ cdp-core = { path = "cdp-core" }
 cdp = { path = "cdp" }
 cdp-derive = { path = "cdp-derive" }
 heapless = "0.9"
-embedded-io = "0.7"
 embedded-io-async = "0.7"

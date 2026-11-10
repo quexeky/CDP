@@ -13,12 +13,12 @@ heapless.workspace = true
 
 [features]
 default = []
-embassy = ["dep:embedded-io", "dep:embedded-io-async"]
-
-[dependencies.embedded-io]
-workspace = true
-optional = true
+embassy = ["dep:embedded-io-async", "dep:embassy-time"]
 
 [dependencies.embedded-io-async]
 workspace = true
+optional = true
+
+[dependencies.embassy-time]
+version = "0.5"
 optional = true

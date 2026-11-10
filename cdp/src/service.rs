@@ -276,6 +276,11 @@ impl<
         self.core.outbound_status()
     }
 
+    /// Millisecond interval between retransmissions.
+    pub fn retry_interval_ms(&self) -> u64 {
+        self.core.config.retry_interval_ms
+    }
+
     /// Framing counters: valid packets delivered and candidates rejected.
     pub fn stats(&self) -> DecoderStats {
         self.decoder.stats()

@@ -1,0 +1,11 @@
+[package]
+name = "cdp-host"
+description = "Host-side helpers for driving a CDP device over a byte-stream link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cdp.workspace = true
+nix = { version = "0.29", features = ["term", "fs"] }

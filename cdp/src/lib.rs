@@ -29,6 +29,8 @@ pub use cdp_core::value::CdpValue;
 pub use cdp_derive::{CdpMessage, CdpValue};
 
 pub mod base;
+#[cfg(feature = "embassy")]
+pub mod embassy;
 mod message;
 pub mod schema;
 pub mod service;
