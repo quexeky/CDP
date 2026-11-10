@@ -252,3 +252,60 @@ fn a_peer_that_forgot_its_position_reports_continuity_loss() {
     );
     let _ = command_packet;
 }
+
+#[test]
+fn reconnect_retains_duplicate_suppression_without_a_stale_ack() {
+    let mut harness = Harness::connected();
+    harness.host.submit(Stop::ID, &[], 0).unwrap();
+    let command = drain(&mut harness.host, 0).remove(0);
+    harness.device.feed(&command, 0);
+    assert!(harness.device.next_incoming().is_some());
+    // Lose the ACK; recovery must use tracking, not a leftover outbox packet.
+    let _ = drain(&mut harness.device, 0);
+    harness.host.disconnected();
+    harness.device.disconnected();
+    harness.host.start(100);
+    harness.device.start(100);
+    harness.settle(100);
+    harness.device.feed(&command, 100);
+    assert!(harness.device.next_incoming().is_none());
+    assert_eq!(
+        harness.host.outbound_status(),
+        cdp::service::OutboundStatus::Idle
+    );
+}
+
+#[test]
+fn reconnect_does_not_confirm_another_history_or_an_impossible_position() {
+    for (tracked_peer_session, last_accepted) in [([9; 16], 1), (HOST_SESSION, 2)] {
+        let mut harness = Harness::connected();
+        harness.host.submit(Stop::ID, &[], 0).unwrap();
+        let setup = cdp::base::Setup {
+            session: DEVICE_SESSION,
+            attempt: 2,
+            max_receive_payload: 256,
+            tracked_peer_session,
+            last_accepted: cdp::Sequence::new(last_accepted).unwrap(),
+        };
+        let mut payload = [0; 41];
+        setup.encode_to_slice(&mut payload).unwrap();
+        let header = cdp::Header {
+            version: 1,
+            frame: cdp::FrameKind::Control,
+            ack_required: false,
+            id: cdp::base::SETUP_ID,
+            sequence: 0,
+            payload_length: 41,
+        };
+        let mut wire = [0; 55];
+        cdp::encode_packet(header, &payload, &mut wire).unwrap();
+        harness.host.feed(&wire, 100);
+        assert!(matches!(
+            harness.host.outbound_status(),
+            cdp::service::OutboundStatus::Unconfirmed {
+                reason: UnconfirmedReason::ContinuityLost,
+                ..
+            }
+        ));
+    }
+}

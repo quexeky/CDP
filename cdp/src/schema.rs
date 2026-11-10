@@ -1,4 +1,33 @@
 //! Composing application messages into a schema.
+//!
+//! Duplicate IDs are rejected at compile time:
+//! ```compile_fail
+//! use cdp::{CdpValue, CdpMessage, cdp_schema};
+//! #[derive(CdpValue, CdpMessage, Clone, Debug, PartialEq)]
+//! #[cdp(id = 0x100, kind = command)]
+//! struct First;
+//! #[derive(CdpValue, CdpMessage, Clone, Debug, PartialEq)]
+//! #[cdp(id = 0x100, kind = command)]
+//! struct Second;
+//! cdp_schema! { pub enum Commands { First, Second } }
+//! ```
+//! Reserved IDs cannot be used by application schemas:
+//! ```compile_fail
+//! use cdp::{CdpValue, CdpMessage, cdp_schema};
+//! #[derive(CdpValue, CdpMessage, Clone, Debug, PartialEq)]
+//! #[cdp(id = 1, kind = command)]
+//! struct Reserved;
+//! cdp_schema! { pub enum Commands { Reserved } }
+//! ```
+//! State and event dispatch are not implemented yet; they must not silently
+//! become commands:
+//! ```compile_fail
+//! use cdp::{CdpValue, CdpMessage, cdp_schema};
+//! #[derive(CdpValue, CdpMessage, Clone, Debug, PartialEq)]
+//! #[cdp(id = 0x100, kind = state)]
+//! struct State;
+//! cdp_schema! { pub enum Commands { State } }
+//! ```
 
 use crate::base::RejectReason;
 
@@ -49,6 +78,21 @@ macro_rules! cdp_schema {
         pub enum $name {
             $( $message($message), )*
         }
+
+        const _: () = {
+            let ids = [$( <$message as $crate::CdpMessage>::ID, )*];
+            let mut i = 0;
+            while i < ids.len() {
+                assert!(ids[i] >= $crate::base::FIRST_APPLICATION_ID, "application message ID is reserved for CDP");
+                let mut j = 0;
+                while j < i {
+                    assert!(ids[i] != ids[j], "duplicate message ID in schema");
+                    j += 1;
+                }
+                i += 1;
+            }
+            $( assert!(matches!(<$message as $crate::CdpMessage>::KIND, $crate::MessageKind::Command), "only commands are supported by this schema"); )*
+        };
 
         impl $name {
             /// The payload-type IDs this schema accepts, for discovery.

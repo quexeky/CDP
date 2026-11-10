@@ -165,6 +165,11 @@ impl<const P: usize> OutPacket<P> {
         self.header
     }
 
+    /// Encoded payload bytes, for transports that write framing in separate slices.
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
     /// Writes the framed packet into `buffer`, returning the byte count.
     pub fn encode_into(&self, buffer: &mut [u8]) -> Result<usize, EncodeError> {
         encode_packet(self.header, &self.payload, buffer)
@@ -182,7 +187,7 @@ impl<const P: usize> OutPacket<P> {
 /// - `EVENTS`: status-event queue depth.
 pub struct Service<
     S: Schema,
-    const P: usize,
+    const P: usize = 256,
     const CONTROL_OUT: usize = 4,
     const APP_OUT: usize = 4,
     const IN: usize = 4,
@@ -523,6 +528,11 @@ impl<
 
     /// Resets framing-side state after a transport disconnect.
     fn disconnected(&mut self) {
+        self.control_outbox.clear();
+        self.app_outbox.clear();
+        if let Some(pending) = self.pending.as_mut() {
+            pending.queued = false;
+        }
         self.peer = None;
         self.setup.started = false;
         self.setup.peer_confirmed_us = false;
@@ -670,7 +680,12 @@ impl<
             self.setup.announced = false;
             self.setup.queued = false;
             self.setup.transmissions = 0;
-            self.accepted = None;
+            if self
+                .accepted
+                .is_some_and(|position| position.peer_session != setup.session)
+            {
+                self.accepted = None;
+            }
         }
         self.peer = Some(PeerSetup {
             session: setup.session,
@@ -873,16 +888,17 @@ impl<
             return;
         }
 
-        if peer.last_accepted >= sequence.value() {
-            self.pending = None;
-            self.push_event(Event::AcceptanceConfirmed { sequence });
+        // Attribute a watermark before trusting its numeric value. A higher
+        // position cannot belong to this stop-and-wait sender's history either.
+        if (peer.last_accepted != 0 && peer.tracked_peer_session != self.config.session)
+            || peer.last_accepted > sequence.value()
+        {
+            self.report_continuity_lost(sequence);
             return;
         }
-
-        // A nonzero position must be attributed to our session. If it belongs to
-        // someone else, the peer cannot account for what it accepted.
-        if peer.last_accepted != 0 && peer.tracked_peer_session != self.config.session {
-            self.report_continuity_lost(sequence);
+        if peer.last_accepted == sequence.value() {
+            self.pending = None;
+            self.push_event(Event::AcceptanceConfirmed { sequence });
         }
 
         // Otherwise the position is zero or below the pending command: unknown.
