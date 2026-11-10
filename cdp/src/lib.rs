@@ -13,6 +13,9 @@
 //! - [`service`]: the transport-agnostic protocol state machine.
 //! - [`__private`]: re-exports used by generated code, not a public API.
 
+#[cfg(test)]
+extern crate std;
+
 // Lets derive-generated code refer to `::cdp` even from inside this crate.
 extern crate self as cdp;
 

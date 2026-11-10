@@ -184,10 +184,7 @@ fn expand_enum_variants(
         }
     }
 
-    let size = {
-        let sizes = variant_sizes.iter().map(|size| size);
-        quote!(2 + ::cdp::__private::max_encoded_size(&[#(#sizes),*]))
-    };
+    let size = quote!(2 + ::cdp::__private::max_encoded_size(&[#(#variant_sizes),*]));
     let encode = quote! {
         match self {
             #(#encode_arms)*
