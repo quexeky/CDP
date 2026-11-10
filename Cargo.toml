@@ -8,7 +8,6 @@ members = [
     "examples/motor-schema",
     "examples/motor-host",
 ]
-exclude = ["examples/esp32-motor"]
 
 [workspace.package]
 version = "0.1.0"
