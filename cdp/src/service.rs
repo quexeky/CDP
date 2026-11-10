@@ -312,6 +312,8 @@ struct Core<
 
 /// Progress of the local setup announcement.
 struct SetupState {
+    /// Whether `start` has been called; retransmission only tracks a live handshake.
+    started: bool,
     /// Increments for each new handshake, never for a retransmission.
     attempt: u32,
     /// Whether the current announcement is actually being sent.
@@ -377,6 +379,7 @@ impl<
         Self {
             config,
             setup: SetupState {
+                started: false,
                 attempt: 0,
                 announced: false,
                 queued: false,
@@ -401,6 +404,7 @@ impl<
 
     /// Begins a new handshake attempt and announces the local session.
     fn start(&mut self, now_ms: u64) {
+        self.setup.started = true;
         self.setup.attempt = self.setup.attempt.wrapping_add(1);
         self.setup.announced = false;
         self.setup.queued = false;
@@ -430,6 +434,9 @@ impl<
         };
         if let Some(packet) = build_packet(FrameKind::Control, base::SETUP_ID, 0, false, &setup) {
             if self.control_outbox.push_back(packet).is_ok() {
+                // Announcing also counts as joining, so a peer that speaks first
+                // still gets retransmissions once we answer.
+                self.setup.started = true;
                 self.setup.announced = true;
                 self.setup.queued = true;
                 self.setup.last_sent_ms = now_ms;
@@ -456,7 +463,9 @@ impl<
         if self.app_outbox.is_full() {
             return Err(SubmissionError::Busy);
         }
-        let peer = self.peer.expect("readiness requires a known peer");
+        let Some(peer) = self.peer else {
+            return Err(SubmissionError::NotReady);
+        };
         if payload.len() > peer.max_receive_payload as usize {
             return Err(SubmissionError::PayloadTooLarge);
         }
@@ -508,6 +517,7 @@ impl<
     /// Resets framing-side state after a transport disconnect.
     fn disconnected(&mut self) {
         self.peer = None;
+        self.setup.started = false;
         self.setup.peer_confirmed_us = false;
         self.setup.announced = false;
         self.setup.queued = false;
