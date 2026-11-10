@@ -845,7 +845,12 @@ impl<
 
     // -- Recovery ----------------------------------------------------------
 
-    /// Resolves or disowns the pending command using the peer's reported position.
+    /// Resolves the pending command, or reports that the peer can no longer
+    /// account for it, using the position the peer reported in its setup.
+    ///
+    /// A peer that has accepted nothing reports position zero, and the session
+    /// attached to that position is meaningless, so it is only consulted for a
+    /// nonzero position.
     fn reconcile_pending(&mut self) {
         let Some(pending) = self.pending.as_ref() else {
             return;
@@ -854,27 +859,41 @@ impl<
             return;
         };
         let sequence = pending.sequence;
-        let same_peer = peer.session == pending.peer_session;
-        let tracks_our_session = peer.tracked_peer_session == self.config.session;
 
-        if same_peer && tracks_our_session {
-            if peer.last_accepted >= sequence.value() {
-                self.pending = None;
-                self.push_event(Event::AcceptanceConfirmed { sequence });
-            }
+        // A different peer incarnation cannot have retained our command history.
+        if peer.session != pending.peer_session {
+            self.report_continuity_lost(sequence);
             return;
         }
 
-        let already_lost = matches!(
-            pending.state,
-            PendingState::Unconfirmed(UnconfirmedReason::ContinuityLost)
-        );
-        if !already_lost {
-            if let Some(pending) = self.pending.as_mut() {
-                pending.state = PendingState::Unconfirmed(UnconfirmedReason::ContinuityLost);
-            }
-            self.push_event(Event::ContinuityLost { sequence });
+        if peer.last_accepted >= sequence.value() {
+            self.pending = None;
+            self.push_event(Event::AcceptanceConfirmed { sequence });
+            return;
         }
+
+        // A nonzero position must be attributed to our session. If it belongs to
+        // someone else, the peer cannot account for what it accepted.
+        if peer.last_accepted != 0 && peer.tracked_peer_session != self.config.session {
+            self.report_continuity_lost(sequence);
+        }
+
+        // Otherwise the position is zero or below the pending command: unknown.
+    }
+
+    /// Marks the pending command unconfirmed because continuity was lost, once.
+    fn report_continuity_lost(&mut self, sequence: Sequence) {
+        let already_reported = matches!(
+            self.pending.as_ref().map(|pending| pending.state),
+            Some(PendingState::Unconfirmed(UnconfirmedReason::ContinuityLost))
+        );
+        if already_reported {
+            return;
+        }
+        if let Some(pending) = self.pending.as_mut() {
+            pending.state = PendingState::Unconfirmed(UnconfirmedReason::ContinuityLost);
+        }
+        self.push_event(Event::ContinuityLost { sequence });
     }
 
     // -- Status ------------------------------------------------------------

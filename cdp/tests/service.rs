@@ -191,6 +191,32 @@ fn a_lost_acceptance_is_recovered_from_the_peer_position_on_reconnect() {
 }
 
 #[test]
+fn a_peer_reporting_no_position_does_not_falsely_lose_continuity() {
+    let mut harness = Harness::connected();
+
+    // The command is in flight and has not reached the device.
+    harness.host.submit(Stop::ID, &[], 0).unwrap();
+    let _ = drain(&mut harness.host, 0);
+
+    // The device begins a fresh handshake. It has accepted nothing, so its
+    // announced position is zero and its tracked-peer field is meaningless.
+    harness.device.start(10);
+    harness.settle(10);
+
+    let events: Vec<_> = std::iter::from_fn(|| harness.host.next_event()).collect();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::ContinuityLost { .. })),
+        "position zero must not be read as continuity loss: {events:?}"
+    );
+    assert!(matches!(
+        harness.host.outbound_status(),
+        cdp::service::OutboundStatus::AwaitingAcceptance { .. }
+    ));
+}
+
+#[test]
 fn a_peer_that_forgot_its_position_reports_continuity_loss() {
     let mut harness = Harness::connected();
 

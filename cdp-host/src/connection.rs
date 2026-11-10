@@ -1,6 +1,6 @@
 //! Driving a device from a host program.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::time::{Duration, Instant};
 
 use cdp::schema::Schema;
@@ -8,8 +8,6 @@ use cdp::service::{
     Config, ConfigError, Event, IncomingCommand, Service, SubmissionError, UnconfirmedReason,
 };
 use cdp::Sequence;
-
-use crate::transport::Transport;
 
 /// Largest framed packet the host runner will encode, in bytes. A payload must
 /// therefore be at most `MAX_PACKET_LEN - 14`.
@@ -91,7 +89,7 @@ impl From<SubmissionError> for ConnectionError {
 /// sharing state across threads.
 pub struct Connection<
     S: Schema,
-    T: Transport,
+    T: Read + Write,
     const P: usize = 256,
     const CONTROL_OUT: usize = 4,
     const APP_OUT: usize = 4,
@@ -106,7 +104,7 @@ pub struct Connection<
 
 impl<
         S: Schema,
-        T: Transport,
+        T: Read + Write,
         const P: usize,
         const CONTROL_OUT: usize,
         const APP_OUT: usize,
@@ -127,6 +125,16 @@ impl<
     /// Direct access to the service, for scripts that need more control.
     pub fn service_mut(&mut self) -> &mut Service<S, P, CONTROL_OUT, APP_OUT, IN, EVENTS> {
         &mut self.service
+    }
+
+    /// The underlying transport, for inspection or reuse.
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    /// Consumes the connection, returning the transport.
+    pub fn into_transport(self) -> T {
+        self.transport
     }
 
     /// Whether both peers have completed setup.
@@ -150,10 +158,15 @@ impl<
             self.transport.write_all(&self.scratch[..length])?;
         }
 
+        // A read that returns no bytes is normal: the serial port is in timeout
+        // mode, so the driver loops rather than blocking retransmissions.
         let mut inbound = [0u8; 128];
-        let filled = self.transport.read(&mut inbound)?;
-        if filled > 0 {
-            self.service.feed(&inbound[..filled], self.now_ms());
+        match self.transport.read(&mut inbound) {
+            Ok(0) => {}
+            Ok(filled) => self.service.feed(&inbound[..filled], self.now_ms()),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {}
+            Err(error) => return Err(ConnectionError::Transport(error)),
         }
 
         self.service.tick(self.now_ms());

@@ -1,4 +1,13 @@
-//! Byte-stream transports for the host.
+//! A serial transport for the host.
+//!
+//! The host driver works with any `std::io::Read` + `std::io::Write` pair, so
+//! there is no CDP-specific transport trait to implement. A serial port is the
+//! common case and lives here.
+//!
+//! Read semantics: the port is opened with `VMIN = 0, VTIME = 1`, so a read
+//! returns promptly with whatever arrived rather than blocking until a byte is
+//! available. The driver therefore reads "no bytes this round" as `Ok(0)` and
+//! treats it as nothing to do, not as end of stream.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -8,15 +17,6 @@ use nix::libc::{VMIN, VTIME};
 use nix::sys::termios::{
     cfmakeraw, cfsetispeed, cfsetospeed, tcgetattr, tcsetattr, BaudRate, ControlFlags, SetArg,
 };
-
-/// A bidirectional byte stream to a device.
-///
-/// `read` may return `0` when no bytes arrived within its read window; that is
-/// "nothing to do yet", not end of stream. The driver treats it that way.
-pub trait Transport {
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()>;
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
-}
 
 /// A serial port such as a USB-connected device.
 pub struct SerialTransport {
@@ -33,13 +33,19 @@ impl SerialTransport {
     }
 }
 
-impl Transport for SerialTransport {
-    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.port.write_all(bytes)
-    }
-
+impl Read for SerialTransport {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.port.read(buffer)
+    }
+}
+
+impl Write for SerialTransport {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.port.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.port.flush()
     }
 }
 
@@ -66,8 +72,8 @@ fn to_io_error(error: nix::errno::Errno) -> io::Error {
 /// Reads 128 bits of session identity from the operating system.
 ///
 /// Falls back to a time-derived value when no entropy source is available, which
-/// is acceptable for a host script but not reset-safe; the device advertises its
-/// own identity and mismatches surface as continuity loss, never silent replay.
+/// is acceptable for a host script but not reset-safe; a device mismatch surfaces
+/// as continuity loss, never silent replay.
 pub fn session_from_entropy() -> [u8; 16] {
     let mut session = [0u8; 16];
     if let Ok(mut source) = File::open("/dev/urandom") {
@@ -79,6 +85,6 @@ pub fn session_from_entropy() -> [u8; 16] {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    session[..16].copy_from_slice(&nanos.to_le_bytes());
+    session.copy_from_slice(&nanos.to_le_bytes());
     session
 }
