@@ -1,0 +1,12 @@
+[package]
+name = "motor-host"
+description = "Host-side example: drive a CDP device over a serial byte stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cdp.workspace = true
+cdp-core.workspace = true
+motor-schema = { path = "../../examples/motor-schema" }

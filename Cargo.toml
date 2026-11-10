@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "cdp-core",
+    "cdp",
+    "cdp-derive",
+    "examples/motor-schema",
+    "examples/motor-host",
+]
+exclude = ["examples/esp32-motor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://example.invalid/cdp"
+
+[workspace.dependencies]
+cdp-core = { path = "cdp-core" }
+cdp = { path = "cdp" }
+cdp-derive = { path = "cdp-derive" }
+heapless = "0.9"
+embedded-io = "0.7"
+embedded-io-async = "0.7"

@@ -1,0 +1,24 @@
+[package]
+name = "cdp"
+description = "Application-facing CDP service, schema, and device integration"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cdp-core.workspace = true
+cdp-derive.workspace = true
+heapless.workspace = true
+
+[features]
+default = []
+embassy = ["dep:embedded-io", "dep:embedded-io-async"]
+
+[dependencies.embedded-io]
+workspace = true
+optional = true
+
+[dependencies.embedded-io-async]
+workspace = true
+optional = true
