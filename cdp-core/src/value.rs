@@ -44,6 +44,21 @@ pub trait CdpValue: Sized {
     }
 }
 
+/// Largest value in `sizes`, for computing an enum's encoded size.
+///
+/// A `const fn` so derives can use it in constant expressions.
+pub const fn max_encoded_size(sizes: &[usize]) -> usize {
+    let mut largest = 0;
+    let mut index = 0;
+    while index < sizes.len() {
+        if sizes[index] > largest {
+            largest = sizes[index];
+        }
+        index += 1;
+    }
+    largest
+}
+
 /// Appends encoded values to a caller-owned buffer.
 pub struct Writer<'a> {
     buffer: &'a mut [u8],
@@ -63,7 +78,7 @@ impl<'a> Writer<'a> {
         self.position
     }
 
-    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+    pub(crate) fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
         let end = self
             .position
             .checked_add(bytes.len())
@@ -97,7 +112,7 @@ impl<'a> Reader<'a> {
         self.buffer.len() - self.position
     }
 
-    fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
+    pub(crate) fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
         let end = self
             .position
             .checked_add(count)

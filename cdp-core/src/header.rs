@@ -12,7 +12,8 @@
 //! Every packet carries the full header, so a receiver never needs to remember
 //! anything from an earlier packet to interpret the next one.
 
-use crate::error::HeaderError;
+use crate::error::{CodecError, HeaderError};
+use crate::value::{CdpValue, Reader, Writer};
 
 /// Encoded size of the header.
 pub const HEADER_LEN: usize = 8;
@@ -44,6 +45,43 @@ impl FrameKind {
             3 => Ok(FrameKind::Control),
             _ => Err(HeaderError::ReservedFrame),
         }
+    }
+}
+
+/// A 24-bit command or message identity.
+///
+/// Zero means "no tracked identity", which is why control traffic and untracked
+/// messages use it. Constructing a `Sequence` always produces a value that fits
+/// the wire field, so encoding cannot silently truncate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sequence(u32);
+
+impl Sequence {
+    /// The no-identity value.
+    pub const ZERO: Sequence = Sequence(0);
+
+    /// Builds a sequence, rejecting values that do not fit 24 bits.
+    pub fn new(value: u32) -> Option<Self> {
+        (value <= MAX_SEQUENCE).then_some(Sequence(value))
+    }
+
+    /// The numeric value.
+    pub fn value(self) -> u32 {
+        self.0
+    }
+}
+
+impl CdpValue for Sequence {
+    const ENCODED_SIZE: usize = 3;
+
+    fn encode(&self, writer: &mut Writer<'_>) -> Result<(), CodecError> {
+        writer.write_bytes(&self.0.to_be_bytes()[1..4])
+    }
+
+    fn decode(reader: &mut Reader<'_>) -> Result<Self, CodecError> {
+        let bytes = reader.read_bytes(Self::ENCODED_SIZE)?;
+        let value = u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]]);
+        Sequence::new(value).ok_or(CodecError::InvalidValue)
     }
 }
 
