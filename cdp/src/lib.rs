@@ -2,7 +2,7 @@
 //! Application-facing CDP library.
 //!
 //! A device declares typed messages with derives, composes them into a schema,
-//! and runs a [`Service`] over a byte-stream transport. The service handles
+//! and runs an `embassy::Connection` over a byte-stream transport. The service handles
 //! framing, the setup handshake, command acceptance, and duplicate suppression;
 //! the application supplies message definitions and the behavior behind them.
 //!

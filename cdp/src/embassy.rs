@@ -1,18 +1,21 @@
 //! Running the service on an Embassy async executor.
 //!
-//! The driver owns no executor and spawns nothing. One [`Service::step`] writes
-//! every queued packet, waits briefly for inbound bytes, and advances the retry
-//! timers. An application loop calls it and handles accepted commands between
-//! steps, so a single task owns the service and no lock is needed:
+//! Start here: [`Connection`] owns the transport and runs the protocol, while
+//! [`CommandInbox::receive`] gives the application typed commands to match on.
+//! Poll `connection.run(&commands)` alongside your application's receive loop
+//! (using separate tasks or an Embassy select/join combinator). Setup, ACKs,
+//! duplicate suppression and retries stay inside CDP. [`EmbassyClock`] is used
+//! automatically; [`Connection::with_clock`] allows a custom clock.
 //!
-//! ```ignore
-//! loop {
-//!     service.step(&mut rx, &mut tx, &mut scratch, &clock).await?;
-//!     while let Some(incoming) = service.next_incoming() {
-//!         // run the command on the hardware
-//!     }
-//! }
-//! ```
+//! [`Service::step`] remains available for manual integration. It is lower-level:
+//! it may return after control traffic or a timeout with **no application command**.
+//! Never unwrap `Service::next_incoming()` merely because `step` succeeded.
+//! Unlike `Connection::run`, `step` cancels reads on timeout and therefore requires
+//! a cancellation-safe reader. Its caller must keep polling it during application
+//! work; moving a slow handler outside `step` alone does not achieve concurrency.
+
+mod connection;
+pub use connection::{CommandInbox, Connection, ConnectionError};
 
 use embassy_time::{with_timeout, Duration};
 use embedded_io_async::{Read, Write};
@@ -25,6 +28,30 @@ pub trait Clock {
     /// Milliseconds since an arbitrary fixed start.
     fn now_ms(&self) -> u64;
 }
+
+/// The default clock: Embassy's executor time, which the platform driver feeds.
+///
+/// It holds no state and reads the current instant on every call, so pass it by
+/// reference rather than capturing a timestamp. Supply another [`Clock`] when the
+/// platform keeps time somewhere else.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EmbassyClock;
+
+impl EmbassyClock {
+    /// Creates the clock.
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Clock for EmbassyClock {
+    fn now_ms(&self) -> u64 {
+        embassy_time::Instant::now().as_millis()
+    }
+}
+
+/// A ready-to-use [`EmbassyClock`], for passing as `&EMBASSY_CLOCK`.
+pub const EMBASSY_CLOCK: EmbassyClock = EmbassyClock;
 
 /// Why the run loop stopped.
 #[derive(Debug)]

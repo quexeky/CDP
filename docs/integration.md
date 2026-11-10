@@ -50,54 +50,75 @@ Rules that keep the wire stable:
 - Nested values such as `Position` need no ID of their own unless they are also
   top-level messages.
 
-## 2. Device side
+## 2. Device side: run communication, receive commands
 
-The service is transport-agnostic. The device application supplies a byte-stream
-transport, a clock, a session identity, and the behavior behind each command.
+Enable `cdp`'s `embassy` feature. You do not need to implement a clock, allocate
+packet scratch space, call `start`, poll an inbox, or dispatch protocol messages.
+`Connection` provides those mechanics. Keep its `run` future alive alongside the
+application future:
 
-```rust
-use cdp::embassy::Clock;
-use cdp::service::{Config, Service};
+```rust,ignore
+use cdp::embassy::{CommandInbox, Connection};
+use cdp::service::Config;
+use embassy_futures::select::{select, Either};
 use motor_schema::DeviceCommand;
 
-/// Receive and transmit buffer size, in payload bytes.
-const PAYLOAD: usize = 256;
+let mut connection = Connection::<DeviceCommand, _, _>::new(
+    rx, tx, Config::new(session_identity),
+)?;
+let commands = CommandInbox::<DeviceCommand>::new();
 
-type Device = Service<DeviceCommand, PAYLOAD>;
-
-struct Millis;
-
-impl Clock for Millis {
-    fn now_ms(&self) -> u64 {
-        embassy_time::Instant::now().as_millis()
-    }
-}
-
-async fn run_device(rx: &mut UartRx, tx: &mut UartTx) -> ! {
-    let mut service = Device::new(Config::new(session_identity())).unwrap();
-    // A framed packet is P + 14 bytes: magic, header, and checksum.
-    let mut scratch = [0u8; PAYLOAD + 14];
-
-    service.start(0);
+let application = async {
     loop {
-        // One round of I/O: write queued packets, read available bytes, tick.
-        service.step(rx, tx, &mut scratch, &Millis).await.unwrap();
-
-        // Commands run outside the communication step, so slow work never
-        // delays acknowledgements or retransmissions for later traffic.
-        while let Some(incoming) = service.next_incoming() {
-            match incoming.command {
-                DeviceCommand::MoveTo(move_to) => execute_move(move_to.target),
-                DeviceCommand::Stop(_) => stop_motion(),
-            }
-        }
-
-        while let Some(event) = service.next_event() {
-            log_event(event);
+        match commands.receive().await {
+            DeviceCommand::MoveTo(command) => motor.move_to(command.target).await,
+            DeviceCommand::Stop(_) => motor.stop().await,
         }
     }
+};
+
+match select(connection.run(&commands), application).await {
+    Either::First(Err(error)) => { /* close/re-establish the transport */ }
+    _ => {}
 }
 ```
+
+The same futures can instead run in separate Embassy tasks with a static inbox.
+`select` above needs no hidden spawn or static allocation. The actual ESP32-C3
+integration is in `../plottly/src/bin/main.rs`.
+
+### Responsibilities and backpressure
+
+- `commands.receive().await` returns the schema enum directly. Setup, setup
+  confirmations, acceptance/rejection responses, CRC validation, retries, and
+  duplicate suppression are handled by CDP and never enter this inbox.
+- `receive_with_metadata()` additionally returns the sequence identity.
+- The default inbox holds four commands in addition to the service's four-slot
+  acceptance queue. `CommandInbox::<DeviceCommand, 8>` changes its capacity.
+  When both queues fill, reliable commands receive Busy; accepted commands are
+  not silently dropped. This storage is in RAM, not durable across power loss.
+- Slow **async** handlers do not stop protocol processing: the background future
+  continues accepting, acknowledging and deduplicating. Blocking synchronous work
+  still blocks the executor; move that work to a suitable task/core or yield.
+- Sequential application dispatch means a Stop command waits behind a running
+  move. Prompt physical stopping requires an application motion-controller task
+  or cancellation policy. CDP does not infer motor safety.
+- Reads and writes run independently. A pending read is not discarded on each
+  timer tick. Only close/cancel `run` when shutting down the transport: a write
+  may have been partially completed.
+- The default `EmbassyClock` reads `embassy_time::Instant`; initialise your time
+  driver first. Use `connection.with_clock(custom_clock)` to override it.
+- On transport failure, the application chooses reconnect policy. Preserve the
+  service and its session identity only while its tracking state survives.
+
+### Lower-level integration
+
+`Service::feed`, `tick`, `next_outbound`, `next_incoming`, and `Service::step`
+remain available. `step` performs one communication round, not one command:
+setup traffic or a timeout can return `Ok(())` with an empty inbox. Never unwrap
+`next_incoming()` on that assumption. Manual `step` integration must also keep
+communication progressing during handler work and requires cancellation-safe
+reads, since it times out reads. Prefer `Connection::run` for normal firmware.
 
 ### Platform glue
 
@@ -177,7 +198,7 @@ Read these as deliberately different outcomes:
 | local `SubmissionError::NotReady` | setup not complete | wait, then retry |
 | `SubmissionError::Busy` | a command is already awaiting acceptance | wait for it to resolve |
 | `SubmissionError::PayloadTooLarge` | payload exceeds a buffer or the peer's advertised limit | split it |
-| `Acceptance::Confirmed` | peer stored the command | it will run |
+| `Acceptance::Confirmed` | peer accepted responsibility in RAM | not execution proof |
 | `Acceptance::Rejected` | peer permanently refused it | do not resend unchanged |
 | `Acceptance::Unconfirmed { RetriesExhausted }` | no response in budget | do not assume failure; reconcile |
 | `Acceptance::Unconfirmed { ContinuityLost }` | peer session or tracking changed | reconcile by hand |
