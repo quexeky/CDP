@@ -21,6 +21,49 @@ pub const HEADER_LEN: usize = 8;
 /// Largest value representable by the 24-bit sequence field.
 pub const MAX_SEQUENCE: u32 = 0x00FF_FFFF;
 
+/// A decoded protocol header.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Header {
+    pub version: u8,
+    pub frame: FrameKind,
+    pub ack_required: bool,
+    /// Payload-type ID: a protocol control ID or an application-declared ID.
+    pub id: u16,
+    /// Sequence or message ID. Zero means "no tracked identity" (control traffic).
+    pub sequence: u32,
+    pub payload_length: u16,
+}
+
+impl Header {
+    /// Encodes the header into its 8 wire bytes.
+    pub fn encode(&self) -> [u8; HEADER_LEN] {
+        let mut out = [0u8; HEADER_LEN];
+        out[0] = (self.version << 4) | ((self.frame as u8) << 1) | u8::from(self.ack_required);
+        out[1..3].copy_from_slice(&self.id.to_be_bytes());
+        out[3..6].copy_from_slice(&self.sequence.to_be_bytes()[1..4]);
+        out[6..8].copy_from_slice(&self.payload_length.to_be_bytes());
+        out
+    }
+
+    /// Decodes 8 wire bytes, rejecting reserved frame kinds and out-of-range
+    /// sequences.
+    pub fn decode(bytes: &[u8; HEADER_LEN]) -> Result<Self, HeaderError> {
+        let frame = FrameKind::from_bits((bytes[0] >> 1) & 0b111)?;
+        let sequence = u32::from_be_bytes([0, bytes[3], bytes[4], bytes[5]]);
+        if sequence > MAX_SEQUENCE {
+            return Err(HeaderError::SequenceOutOfRange);
+        }
+        Ok(Header {
+            version: bytes[0] >> 4,
+            frame,
+            ack_required: bytes[0] & 1 != 0,
+            id: u16::from_be_bytes([bytes[1], bytes[2]]),
+            sequence,
+            payload_length: u16::from_be_bytes([bytes[6], bytes[7]]),
+        })
+    }
+}
+
 /// What a packet is for, independent of its payload type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -82,49 +125,6 @@ impl CdpValue for Sequence {
         let bytes = reader.read_bytes(Self::ENCODED_SIZE)?;
         let value = u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]]);
         Sequence::new(value).ok_or(CodecError::InvalidValue)
-    }
-}
-
-/// A decoded protocol header.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Header {
-    pub version: u8,
-    pub frame: FrameKind,
-    pub ack_required: bool,
-    /// Payload-type ID: a protocol control ID or an application-declared ID.
-    pub id: u16,
-    /// Sequence or message ID. Zero means "no tracked identity" (control traffic).
-    pub sequence: u32,
-    pub payload_length: u16,
-}
-
-impl Header {
-    /// Encodes the header into its 8 wire bytes.
-    pub fn encode(&self) -> [u8; HEADER_LEN] {
-        let mut out = [0u8; HEADER_LEN];
-        out[0] = (self.version << 4) | ((self.frame as u8) << 1) | u8::from(self.ack_required);
-        out[1..3].copy_from_slice(&self.id.to_be_bytes());
-        out[3..6].copy_from_slice(&self.sequence.to_be_bytes()[1..4]);
-        out[6..8].copy_from_slice(&self.payload_length.to_be_bytes());
-        out
-    }
-
-    /// Decodes 8 wire bytes, rejecting reserved frame kinds and out-of-range
-    /// sequences.
-    pub fn decode(bytes: &[u8; HEADER_LEN]) -> Result<Self, HeaderError> {
-        let frame = FrameKind::from_bits((bytes[0] >> 1) & 0b111)?;
-        let sequence = u32::from_be_bytes([0, bytes[3], bytes[4], bytes[5]]);
-        if sequence > MAX_SEQUENCE {
-            return Err(HeaderError::SequenceOutOfRange);
-        }
-        Ok(Header {
-            version: bytes[0] >> 4,
-            frame,
-            ack_required: bytes[0] & 1 != 0,
-            id: u16::from_be_bytes([bytes[1], bytes[2]]),
-            sequence,
-            payload_length: u16::from_be_bytes([bytes[6], bytes[7]]),
-        })
     }
 }
 

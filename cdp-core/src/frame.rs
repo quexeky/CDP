@@ -122,10 +122,13 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
     /// does not poison the rest of the stream.
     pub fn feed(&mut self, mut input: &[u8], mut on_packet: impl FnMut(Header, &[u8])) {
         while !input.is_empty() {
+            let mut try_fill = |out: &mut [u8]| {
+                fill(out, &mut self.filled, &mut input)
+            };
             match self.state {
                 State::SeekingMagic => self.seek_magic(&mut input),
                 State::Header => {
-                    if !fill(&mut self.header_bytes, &mut self.filled, &mut input) {
+                    if !try_fill(&mut self.header_bytes) {
                         continue;
                     }
                     if !self.accept_header() {
@@ -143,14 +146,14 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
                 }
                 State::Payload => {
                     let expected = self.expected;
-                    if !fill(&mut self.payload[..expected], &mut self.filled, &mut input) {
+                    if !try_fill(&mut self.payload[..expected]) {
                         continue;
                     }
                     self.filled = 0;
                     self.state = State::Checksum;
                 }
                 State::Checksum => {
-                    if !fill(&mut self.checksum, &mut self.filled, &mut input) {
+                    if !try_fill(&mut self.checksum) {
                         continue;
                     }
                     self.finish_packet(&mut on_packet);
@@ -163,9 +166,13 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
     fn seek_magic(&mut self, input: &mut &[u8]) {
         let byte = input[0];
         *input = &input[1..];
+
+        const MAGIC_0: u8 = MAGIC[0];
+        const MAGIC_1: u8 = MAGIC[1];
+
         self.magic_matched = match (self.magic_matched, byte) {
-            (_, 0xFF) => 1,
-            (1, 0x00) => {
+            (_, MAGIC_0) => 1,
+            (1, MAGIC_1) => {
                 self.state = State::Header;
                 self.filled = 0;
                 0
@@ -226,6 +233,7 @@ impl<const MAX_PAYLOAD: usize> Default for FrameDecoder<MAX_PAYLOAD> {
 fn fill(target: &mut [u8], filled: &mut usize, input: &mut &[u8]) -> bool {
     let wanted = target.len() - *filled;
     let available = wanted.min(input.len());
+
     target[*filled..*filled + available].copy_from_slice(&input[..available]);
     *filled += available;
     *input = &input[available..];
