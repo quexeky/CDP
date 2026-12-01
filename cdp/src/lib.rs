@@ -19,7 +19,6 @@ extern crate std;
 // Lets derive-generated code refer to `::cdp` even from inside this crate.
 extern crate self as cdp;
 
-pub use cdp_core::crc::crc32;
 pub use cdp_core::error::{CodecError, HeaderError};
 pub use cdp_core::frame::{
     encode_packet, packet_len, DecoderStats, EncodeError, FrameDecoder, CRC_LEN, MAGIC,

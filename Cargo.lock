@@ -32,6 +32,9 @@ dependencies = [
 [[package]]
 name = "cdp-core"
 version = "0.1.0"
+dependencies = [
+ "crc32-v2",
+]
 
 [[package]]
 name = "cdp-derive"
@@ -61,6 +64,21 @@ name = "cfg_aliases"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
+name = "crc32-codegen"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3dd70e2a3ba14d3749bd3aa99a9798b5c8d7ab390d5cb34cf29c3080fd9e01e"
+
+[[package]]
+name = "crc32-v2"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a8c2d69bcd9a1ed369098de33d75fc3c7eb0b205ac33927db60b88b35494858"
+dependencies = [
+ "crc32-codegen",
+]
 
 [[package]]
 name = "critical-section"

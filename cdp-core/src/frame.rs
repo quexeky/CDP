@@ -9,7 +9,8 @@
 //!
 //! The checksum covers the header and payload but not the magic bytes.
 
-use crate::crc::{crc32, Crc32};
+use crc32_v2::Digest;
+
 use crate::header::{Header, HEADER_LEN};
 
 /// Leading bytes that mark the start of a packet candidate.
@@ -21,6 +22,10 @@ pub const CRC_LEN: usize = 4;
 /// Total wire size of a packet carrying `payload_len` bytes.
 pub fn packet_len(payload_len: usize) -> usize {
     MAGIC.len() + HEADER_LEN + payload_len + CRC_LEN
+}
+
+pub fn crc32(bytes: &[u8]) -> u32 {
+    crc32_v2::crc32(0x0, bytes)
 }
 
 /// Why a packet could not be written.
@@ -199,10 +204,10 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
 
     /// Verifies the checksum, delivering the packet or rejecting the candidate.
     fn finish_packet(&mut self, on_packet: &mut impl FnMut(Header, &[u8])) {
-        let mut checksum = Crc32::new();
+        let mut checksum = Digest::new();
         checksum.update(&self.header_bytes);
         checksum.update(&self.payload[..self.expected]);
-        let valid = checksum.finish() == u32::from_be_bytes(self.checksum);
+        let valid = checksum.finalize() == u32::from_be_bytes(self.checksum);
 
         if valid {
             self.stats.packets = self.stats.packets.saturating_add(1);

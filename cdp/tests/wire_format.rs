@@ -5,7 +5,8 @@ use cdp::base::{
     SetupRejected, COMMAND_ACCEPTED_ID, COMMAND_REJECTED_ID, SETUP_CONFIRM_ID, SETUP_ID,
     SETUP_REJECTED_ID,
 };
-use cdp::{crc32, encode_packet, CdpMessage, CdpValue, FrameDecoder, FrameKind, Header, Sequence};
+use cdp::{encode_packet, CdpMessage, CdpValue, FrameDecoder, FrameKind, Header, Sequence};
+use cdp_core::frame::crc32;
 
 #[test]
 fn control_payload_sizes_match_the_specification() {
