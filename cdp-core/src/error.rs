@@ -19,3 +19,10 @@ pub enum HeaderError {
     /// The 24-bit sequence field exceeded its representable range.
     SequenceOutOfRange,
 }
+
+/// Why a packet could not be written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EncodeError {
+    /// The caller-provided destination could not hold the whole packet.
+    DestinationTooSmall,
+}

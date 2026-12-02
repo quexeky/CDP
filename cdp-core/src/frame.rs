@@ -11,7 +11,7 @@
 
 use crc32_v2::Digest;
 
-use crate::header::{Header, HEADER_LEN};
+use crate::{error::EncodeError, header::{HEADER_LEN, Header}};
 
 /// Leading bytes that mark the start of a packet candidate.
 pub const MAGIC: [u8; 2] = [0xFF, 0x00];
@@ -26,13 +26,6 @@ pub fn packet_len(payload_len: usize) -> usize {
 
 pub fn crc32(bytes: &[u8]) -> u32 {
     crc32_v2::crc32(0x0, bytes)
-}
-
-/// Why a packet could not be written.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum EncodeError {
-    /// The caller-provided destination could not hold the whole packet.
-    DestinationTooSmall,
 }
 
 /// Writes one complete packet into `out`, returning the number of bytes used.
@@ -65,10 +58,10 @@ pub struct DecoderStats {
 
 /// Reassembles a byte stream into packets.
 ///
-/// The decoder is a small state machine that holds no ownership of the transport.
-/// While it is not mid-packet it looks for the magic bytes; a rejected candidate
-/// returns it to that search. It never allocates, so a caller can feed transport
-/// bytes as they arrive and process one packet at a time.
+/// A non-allocating state machine that goes between 
+/// parsing packets and searching for magic bytes
+/// 
+/// Bytes can be passed in whatever quantities
 pub struct FrameDecoder<const MAX_PAYLOAD: usize> {
     state: State,
     header_bytes: [u8; HEADER_LEN],
@@ -105,13 +98,14 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
         }
     }
 
-    /// Counters accumulated over the decoder's lifetime.
+    /// Decoder lifetime stats.
     pub fn stats(&self) -> DecoderStats {
         self.stats
     }
 
-    /// Discards any partially received packet. Call this when the transport
-    /// disconnects so a new connection never continues stale data.
+    /// Discards any partially received packet. Should
+    /// be called when the transport is disconnected
+    /// to avoid stale data
     pub fn reset(&mut self) {
         self.state = State::SeekingMagic;
         self.filled = 0;
@@ -121,19 +115,12 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
     }
 
     /// Feeds transport bytes, calling `on_packet` for each valid packet.
-    ///
-    /// Invalid candidates are dropped and counted in [`Self::stats`]; the decoder
-    /// then resumes searching for the next magic marker, so one corrupted packet
-    /// does not poison the rest of the stream.
     pub fn feed(&mut self, mut input: &[u8], mut on_packet: impl FnMut(Header, &[u8])) {
         while !input.is_empty() {
-            let mut try_fill = |out: &mut [u8]| {
-                fill(out, &mut self.filled, &mut input)
-            };
             match self.state {
                 State::SeekingMagic => self.seek_magic(&mut input),
                 State::Header => {
-                    if !try_fill(&mut self.header_bytes) {
+                    if !consume(&mut self.header_bytes, &mut input, &mut self.filled) {
                         continue;
                     }
                     if !self.accept_header() {
@@ -151,14 +138,14 @@ impl<const MAX_PAYLOAD: usize> FrameDecoder<MAX_PAYLOAD> {
                 }
                 State::Payload => {
                     let expected = self.expected;
-                    if !try_fill(&mut self.payload[..expected]) {
+                    if !consume(&mut self.payload[..expected], &mut input, &mut self.filled) {
                         continue;
                     }
                     self.filled = 0;
                     self.state = State::Checksum;
                 }
                 State::Checksum => {
-                    if !try_fill(&mut self.checksum) {
+                    if !consume(&mut self.checksum, &mut input, &mut self.filled) {
                         continue;
                     }
                     self.finish_packet(&mut on_packet);
@@ -235,14 +222,14 @@ impl<const MAX_PAYLOAD: usize> Default for FrameDecoder<MAX_PAYLOAD> {
 
 /// Copies bytes into `target` until it is full, tracking progress in `filled`.
 /// Returns whether `target` is now full; a `false` result means input ran out.
-fn fill(target: &mut [u8], filled: &mut usize, input: &mut &[u8]) -> bool {
-    let wanted = target.len() - *filled;
+fn consume(target: &mut [u8], input: &mut &[u8], progress: &mut usize) -> bool {
+    let wanted = target.len() - *progress;
     let available = wanted.min(input.len());
 
-    target[*filled..*filled + available].copy_from_slice(&input[..available]);
-    *filled += available;
+    target[*progress..*progress + available].copy_from_slice(&input[..available]);
+    *progress += available;
     *input = &input[available..];
-    *filled == target.len()
+    *progress == target.len()
 }
 
 #[cfg(test)]
